@@ -1,0 +1,373 @@
+
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ORKAS AI ANALYSIS</title>
+<style>
+:root{--g:#39ff88;--r:#ff4058;--bg:#050907;--p:#0b1710;--line:#19452c;--muted:#91a99a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#e8fff0;font-family:Consolas,monospace}
+header{padding:20px;background:#07110b;border-bottom:1px solid var(--line)}
+.logo{font-size:27px;font-weight:bold;color:var(--g);text-shadow:0 0 12px #39ff8866}
+.logo span{color:var(--r)}
+small,.muted{color:var(--muted)}
+nav{display:flex;gap:7px;padding:10px;overflow:auto;background:#07110b}
+button{background:#0b1c11;border:1px solid #28603b;color:var(--g);padding:11px;border-radius:7px;font-weight:bold;cursor:pointer}
+button:hover{background:#174027}
+main{max-width:950px;margin:auto;padding:12px}
+section{background:var(--p);border:1px solid var(--line);padding:15px;border-radius:10px;margin-bottom:13px}
+h2,h3{color:var(--g)}
+label{display:block;color:var(--muted);margin:10px 0 5px}
+input,select{width:100%;padding:12px;background:#020604;color:white;border:1px solid #28563a;border-radius:7px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.match,.stat{padding:12px;border:1px solid var(--line);border-radius:8px;margin:9px 0;background:#07110b}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.green{color:var(--g)}.red{color:var(--r)}.yellow{color:#ffc857}
+.bar{height:8px;background:#1b2a20;border-radius:10px;margin:8px 0}
+.bar i{display:block;height:100%;background:var(--g);border-radius:10px}
+.hidden{display:none}
+pre{white-space:pre-wrap;overflow:auto;color:var(--g)}
+.notice{color:#ffc857;font-size:12px;line-height:1.8}
+</style>
+</head>
+<body>
+
+<header>
+<div class="logo">ORKAS <span>//</span> AI ANALYSIS</div>
+<small>root@orkas:~# Advanced Football Intelligence</small>
+</header>
+
+<nav>
+<button onclick="tab('matches')">المباريات</button>
+<button onclick="tab('analysis')">التحليل</button>
+<button onclick="tab('compare')">المقارنة</button>
+<button onclick="tab('settings')">الإعدادات</button>
+<button onclick="tab('about')">حول</button>
+</nav>
+
+<main>
+
+<section id="matches">
+<h2>ROOT / MATCH CENTER</h2>
+<div class="grid">
+<div>
+<label>تاريخ المباريات</label>
+<input type="date" id="date">
+</div>
+<div>
+<label>الرياضة</label>
+<select id="sport">
+<option value="football">Football</option>
+</select>
+</div>
+</div>
+<br>
+<button onclick="loadMatches()" id="loadBtn">[ جلب المباريات ]</button>
+<div id="matchesList"></div>
+</section>
+
+<section id="analysis" class="hidden">
+<h2>ORKAS AI ENGINE</h2>
+<div id="analysisResult">اختر مباراة من القائمة.</div>
+</section>
+
+<section id="compare" class="hidden">
+<h2>MODEL VS API</h2>
+<div id="compareResult">لا توجد مقارنة بعد.</div>
+</section>
+
+<section id="settings" class="hidden">
+<h2>API CONFIGURATION</h2>
+<label>API-Football Key</label>
+<input id="apiKey" type="password" placeholder="API-Sports key">
+<label>OddsPapi Key (اختياري)</label>
+<input id="oddsKey" type="password" placeholder="OddsPapi key">
+<br><br>
+<button onclick="saveKeys()">[ حفظ المفاتيح ]</button>
+<button onclick="testAPI()">[ اختبار الاتصال ]</button>
+<p id="settingsStatus"></p>
+<p class="notice">المفاتيح تحفظ محلياً في المتصفح. لا تضعها في مستودع عام.</p>
+</section>
+
+<section id="about" class="hidden">
+<h2>ABOUT ORKAS</h2>
+<pre>
+ENGINE: ORKAS AI ANALYSIS
+DATA: API-FOOTBALL
+MODEL: FORM + GOALS + H2H
+MARKET: OPTIONAL
+VERSION: 2.0
+</pre>
+<p class="notice">الاحتمالات تقديرات إحصائية وليست ضماناً للفوز أو الربح.</p>
+</section>
+
+</main>
+
+<script>
+const BASE="https://v3.football.api-sports.io";
+let matches=[];
+let selected=null;
+
+document.getElementById("date").value=
+new Date().toISOString().slice(0,10);
+
+document.getElementById("apiKey").value=
+localStorage.getItem("orkas_key")||"";
+
+document.getElementById("oddsKey").value=
+localStorage.getItem("orkas_oddspapi_key")||"";
+
+function tab(id){
+document.querySelectorAll("main section").forEach(s=>s.classList.add("hidden"));
+document.getElementById(id).classList.remove("hidden");
+}
+
+function saveKeys(){
+localStorage.setItem("orkas_key",document.getElementById("apiKey").value.trim());
+localStorage.setItem("orkas_oddspapi_key",document.getElementById("oddsKey").value.trim());
+document.getElementById("settingsStatus").textContent="تم حفظ المفاتيح محلياً.";
+}
+
+function key(){
+return localStorage.getItem("orkas_key")||"";
+}
+
+async function api(path){
+const k=key();
+if(!k)throw Error("أدخل مفتاح API أولاً.");
+
+const response=await fetch(BASE+path,{
+headers:{"x-apisports-key":k}
+});
+
+const data=await response.json();
+
+if(!response.ok || (data.errors && Object.keys(data.errors).length)){
+throw Error(JSON.stringify(data.errors||data));
+}
+return data;
+}
+
+async function testAPI(){
+try{
+document.getElementById("settingsStatus").textContent="جار الاختبار...";
+const d=await api("/status");
+document.getElementById("settingsStatus").textContent=
+"نجح الاتصال: "+JSON.stringify(d.response||d).slice(0,200);
+}catch(e){
+document.getElementById("settingsStatus").textContent="خطأ: "+e.message;
+}
+}
+
+async function loadMatches(){
+saveKeys();
+const date=document.getElementById("date").value;
+const box=document.getElementById("matchesList");
+const btn=document.getElementById("loadBtn");
+
+box.innerHTML="جار جلب المباريات...";
+btn.disabled=true;
+
+try{
+const d=await api("/fixtures?date="+date+"&timezone=Africa%2FCasablanca");
+matches=d.response||[];
+
+if(!matches.length){
+box.innerHTML="<p>لا توجد مباريات متاحة في هذا التاريخ.</p>";
+return;
+}
+
+box.innerHTML=matches.map((m,i)=>`
+<div class="match">
+<div class="row">
+<span class="green">${m.league.name}</span>
+<small>${new Date(m.fixture.date).toLocaleString()}</small>
+</div>
+<h3>${m.teams.home.name} <span class="red">VS</span> ${m.teams.away.name}</h3>
+<button onclick="analyze(${i})">[ تحليل المباراة ]</button>
+</div>
+`).join("");
+
+}catch(e){
+box.innerHTML='<p class="red">فشل الجلب: '+e.message+'</p>';
+}finally{
+btn.disabled=false;
+}
+}
+
+function average(a){
+return a.length?a.reduce((x,y)=>x+y,0)/a.length:0;
+}
+
+function fact(n){
+let v=1;
+for(let i=2;i<=n;i++)v*=i;
+return v;
+}
+
+function poisson(l,k){
+return Math.exp(-l)*Math.pow(l,k)/fact(k);
+}
+
+function probabilities(h,a){
+let home=0,draw=0,away=0;
+for(let x=0;x<=8;x++){
+for(let y=0;y<=8;y++){
+const p=poisson(h,x)*poisson(a,y);
+if(x>y)home+=p;
+else if(x===y)draw+=p;
+else away+=p;
+}}
+const sum=home+draw+away;
+return {home:home/sum,draw:draw/sum,away:away/sum};
+}
+
+async function teamForm(teamId){
+const d=await api("/fixtures?team="+teamId+"&last=10&status=FT");
+const games=d.response||[];
+
+let wins=0,draws=0,losses=0,gf=0,ga=0,used=0;
+
+games.forEach(g=>{
+const home=g.teams.home.id===teamId;
+const own=g.goals[home?"home":"away"];
+const opp=g.goals[home?"away":"home"];
+
+if(own===null||opp===null)return;
+
+used++;
+gf+=own;
+ga+=opp;
+
+if(own>opp)wins++;
+else if(own===opp)draws++;
+else losses++;
+});
+
+return {
+games:used,
+wins,draws,losses,
+gf:used?gf/used:1,
+ga:used?ga/used:1,
+points:used?(wins*3+draws)/(used*3):0.5
+};
+}
+
+async function analyze(i){
+selected=matches[i];
+tab("analysis");
+
+const box=document.getElementById("analysisResult");
+box.innerHTML="جار تحليل آخر 10 مباريات لكل فريق...";
+
+try{
+const h=selected.teams.home;
+const a=selected.teams.away;
+
+const [H,A,H2H,PRED]=await Promise.all([
+teamForm(h.id),
+teamForm(a.id),
+api("/fixtures/headtohead?h2h="+h.id+"-"+a.id+"&last=10"),
+api("/predictions?fixture="+selected.fixture.id).catch(()=>({response:[]}))
+]);
+
+// تقدير قوة الهجوم والدفاع
+const lambdaH=Math.max(.25,Math.min(3.5,
+(H.gf+A.ga)/2*1.12));
+
+const lambdaA=Math.max(.25,Math.min(3.5,
+(A.gf+H.ga)/2));
+
+let probs=probabilities(lambdaH,lambdaA);
+
+// تعديل محدود حسب مستوى النتائج
+const formBias=(H.points-A.points)*0.12;
+
+probs.home+=formBias;
+probs.away-=formBias;
+
+probs.home=Math.max(.02,probs.home);
+probs.draw=Math.max(.02,probs.draw);
+probs.away=Math.max(.02,probs.away);
+
+const total=probs.home+probs.draw+probs.away;
+
+probs.home/=total;
+probs.draw/=total;
+probs.away/=total;
+
+const apiPrediction=PRED.response?.[0]?.predictions;
+const apiWinner=apiPrediction?.winner?.name||"غير متوفر";
+const h2h=H2H.response||[];
+
+const bars=[
+[h.name,probs.home],
+["التعادل",probs.draw],
+[a.name,probs.away]
+];
+
+const html=bars.map(x=>`
+<div>
+<div class="row">
+<span>${x[0]}</span>
+<b class="green">${Math.round(x[1]*100)}%</b>
+</div>
+<div class="bar">
+<i style="width:${Math.round(x[1]*100)}%"></i>
+</div>
+</div>`).join("");
+
+box.innerHTML=`
+<h3>${h.name} VS ${a.name}</h3>
+
+<div class="grid">
+<div class="stat">
+${h.name}
+<h3>${H.wins} فوز / ${H.draws} تعادل / ${H.losses} خسارة</h3>
+<small>الأهداف المسجلة: ${H.gf.toFixed(2)} في المباراة</small><br>
+<small>الأهداف المستقبلة: ${H.ga.toFixed(2)} في المباراة</small>
+</div>
+
+<div class="stat">
+${a.name}
+<h3>${A.wins} فوز / ${A.draws} تعادل / ${A.losses} خسارة</h3>
+<small>الأهداف المسجلة: ${A.gf.toFixed(2)} في المباراة</small><br>
+<small>الأهداف المستقبلة: ${A.ga.toFixed(2)} في المباراة</small>
+</div>
+</div>
+
+<h3>احتمالات ORKAS الإحصائية</h3>
+${html}
+
+<div class="grid">
+<div class="stat">الأهداف المتوقعة ${h.name}<h3>${lambdaH.toFixed(2)}</h3></div>
+<div class="stat">الأهداف المتوقعة ${a.name}<h3>${lambdaA.toFixed(2)}</h3></div>
+<div class="stat">المواجهات المباشرة<h3>${h2h.length}</h3></div>
+</div>
+
+<h3>توقع API-Football</h3>
+<p class="yellow">الفريق المرشح: ${apiWinner}</p>
+
+<p class="notice">
+هذه تقديرات إحصائية مبسطة تعتمد على المباريات المتاحة.
+عدد المباريات الفعلي المستخدم: ${H.games} و ${A.games}.
+لا تعتبر النسب ضماناً للنتيجة أو الربح.
+</p>
+`;
+
+document.getElementById("compareResult").innerHTML=`
+<h3>ORKAS vs API-Football</h3>
+<p>توقع ORKAS:</p>
+${html}
+<p>توقع API-Football: <b class="yellow">${apiWinner}</b></p>
+`;
+
+}catch(e){
+box.innerHTML='<p class="red">تعذر التحليل: '+e.message+'</p>';
+}
+}
+</script>
+</body>
+</html>
