@@ -16,6 +16,7 @@ small,.muted{color:var(--muted)}
 nav{display:flex;gap:7px;padding:10px;overflow:auto;background:#07110b}
 button{background:#0b1c11;border:1px solid #28603b;color:var(--g);padding:11px;border-radius:7px;font-weight:bold;cursor:pointer}
 button:hover{background:#174027}
+button:disabled{opacity:.5;cursor:wait}
 main{max-width:950px;margin:auto;padding:12px}
 section{background:var(--p);border:1px solid var(--line);padding:15px;border-radius:10px;margin-bottom:13px}
 h2,h3{color:var(--g)}
@@ -98,7 +99,7 @@ ENGINE: ORKAS AI ANALYSIS
 DATA: API-FOOTBALL
 MODEL: FORM + GOALS + H2H
 MARKET: OPTIONAL
-VERSION: 2.0
+VERSION: 2.1
 </pre>
 <p class="notice">الاحتمالات تقديرات إحصائية وليست ضماناً للفوز أو الربح.</p>
 </section>
@@ -110,8 +111,15 @@ const BASE="https://v3.football.api-sports.io";
 let matches=[];
 let selected=null;
 
-document.getElementById("date").value=
-new Date().toISOString().slice(0,10);
+function localDate(){
+const d=new Date();
+const y=d.getFullYear();
+const m=String(d.getMonth()+1).padStart(2,"0");
+const day=String(d.getDate()).padStart(2,"0");
+return `${y}-${m}-${day}`;
+}
+
+document.getElementById("date").value=localDate();
 
 document.getElementById("apiKey").value=
 localStorage.getItem("orkas_key")||"";
@@ -125,9 +133,14 @@ document.getElementById(id).classList.remove("hidden");
 }
 
 function saveKeys(){
-localStorage.setItem("orkas_key",document.getElementById("apiKey").value.trim());
-localStorage.setItem("orkas_oddspapi_key",document.getElementById("oddsKey").value.trim());
-document.getElementById("settingsStatus").textContent="تم حفظ المفاتيح محلياً.";
+localStorage.setItem("orkas_key",
+document.getElementById("apiKey").value.trim());
+
+localStorage.setItem("orkas_oddspapi_key",
+document.getElementById("oddsKey").value.trim());
+
+document.getElementById("settingsStatus").textContent=
+"تم حفظ المفاتيح محلياً.";
 }
 
 function key(){
@@ -136,42 +149,69 @@ return localStorage.getItem("orkas_key")||"";
 
 async function api(path){
 const k=key();
+
 if(!k)throw Error("أدخل مفتاح API أولاً.");
 
 const response=await fetch(BASE+path,{
 headers:{"x-apisports-key":k}
 });
 
-const data=await response.json();
+let data;
 
-if(!response.ok || (data.errors && Object.keys(data.errors).length)){
-throw Error(JSON.stringify(data.errors||data));
+try{
+data=await response.json();
+}catch(e){
+throw Error("تعذر قراءة استجابة API.");
 }
+
+if(!response.ok){
+throw Error("HTTP "+response.status);
+}
+
+if(data.errors && Object.keys(data.errors).length){
+throw Error(JSON.stringify(data.errors));
+}
+
 return data;
 }
 
 async function testAPI(){
 try{
-document.getElementById("settingsStatus").textContent="جار الاختبار...";
+document.getElementById("settingsStatus").textContent=
+"جار اختبار الاتصال...";
+
 const d=await api("/status");
+
 document.getElementById("settingsStatus").textContent=
 "نجح الاتصال: "+JSON.stringify(d.response||d).slice(0,200);
+
 }catch(e){
-document.getElementById("settingsStatus").textContent="خطأ: "+e.message;
+document.getElementById("settingsStatus").textContent=
+"خطأ: "+e.message;
 }
 }
 
 async function loadMatches(){
 saveKeys();
+
 const date=document.getElementById("date").value;
 const box=document.getElementById("matchesList");
 const btn=document.getElementById("loadBtn");
+
+if(!date){
+box.innerHTML='<p class="red">اختر التاريخ أولاً.</p>';
+return;
+}
 
 box.innerHTML="جار جلب المباريات...";
 btn.disabled=true;
 
 try{
-const d=await api("/fixtures?date="+date+"&timezone=Africa%2FCasablanca");
+const d=await api(
+"/fixtures?date="+encodeURIComponent(date)+
+"&timezone=Africa%2FCasablanca"
+);
+
 matches=d.response||[];
 
 if(!matches.length){
@@ -185,53 +225,65 @@ box.innerHTML=matches.map((m,i)=>`
 <span class="green">${m.league.name}</span>
 <small>${new Date(m.fixture.date).toLocaleString()}</small>
 </div>
-<h3>${m.teams.home.name} <span class="red">VS</span> ${m.teams.away.name}</h3>
+<h3>${m.teams.home.name}
+<span class="red">VS</span>
+${m.teams.away.name}</h3>
 <button onclick="analyze(${i})">[ تحليل المباراة ]</button>
 </div>
 `).join("");
 
 }catch(e){
-box.innerHTML='<p class="red">فشل الجلب: '+e.message+'</p>';
+box.innerHTML=
+'<p class="red">فشل الجلب: '+e.message+'</p>';
 }finally{
 btn.disabled=false;
 }
 }
 
-function average(a){
-return a.length?a.reduce((x,y)=>x+y,0)/a.length:0;
+function dateShift(date,days){
+const d=new Date(date+"T12:00:00Z");
+d.setUTCDate(d.getUTCDate()+days);
+return d.toISOString().slice(0,10);
 }
 
-function fact(n){
-let v=1;
-for(let i=2;i<=n;i++)v*=i;
-return v;
-}
+/*
+بديل last=10:
+نطلب المباريات بين تاريخين ثم نختار
+آخر 10 مباريات من النتائج داخل المتصفح.
+*/
 
-function poisson(l,k){
-return Math.exp(-l)*Math.pow(l,k)/fact(k);
-}
+async function teamForm(teamId,matchDate){
+const from=dateShift(matchDate,-365);
+const to=dateShift(matchDate,-1);
 
-function probabilities(h,a){
-let home=0,draw=0,away=0;
-for(let x=0;x<=8;x++){
-for(let y=0;y<=8;y++){
-const p=poisson(h,x)*poisson(a,y);
-if(x>y)home+=p;
-else if(x===y)draw+=p;
-else away+=p;
-}}
-const sum=home+draw+away;
-return {home:home/sum,draw:draw/sum,away:away/sum};
-}
+const query=
+"/fixtures?team="+teamId+
+"&from="+from+
+"&to="+to+
+"&status=FT-AET-PEN"+
+"&timezone=Africa%2FCasablanca";
 
-async function teamForm(teamId){
-const d=await api("/fixtures?team="+teamId+"&last=10&status=FT");
-const games=d.response||[];
+const d=await api(query);
+
+let games=d.response||[];
+
+games=games
+.filter(g=>
+g.goals &&
+g.goals.home!==null &&
+g.goals.away!==null &&
+g.teams
+)
+.sort((a,b)=>
+new Date(b.fixture.date)-new Date(a.fixture.date)
+)
+.slice(0,10);
 
 let wins=0,draws=0,losses=0,gf=0,ga=0,used=0;
 
 games.forEach(g=>{
 const home=g.teams.home.id===teamId;
+
 const own=g.goals[home?"home":"away"];
 const opp=g.goals[home?"away":"home"];
 
@@ -249,9 +301,71 @@ else losses++;
 return {
 games:used,
 wins,draws,losses,
-gf:used?gf/used:1,
-ga:used?ga/used:1,
-points:used?(wins*3+draws)/(used*3):0.5
+gf:used?gf/used:0,
+ga:used?ga/used:0,
+points:used?(wins*3+draws)/(used*3):0
+};
+}
+
+/*
+المواجهات المباشرة:
+لا نستعمل last هنا أيضاً.
+*/
+
+async function getH2H(homeId,awayId,matchDate){
+const from=dateShift(matchDate,-1095);
+const to=dateShift(matchDate,-1);
+
+const path=
+"/fixtures/headtohead?h2h="+homeId+"-"+awayId+
+"&from="+from+
+"&to="+to;
+
+try{
+const d=await api(path);
+
+return (d.response||[])
+.filter(g=>g.goals)
+.sort((a,b)=>
+new Date(b.fixture.date)-new Date(a.fixture.date)
+)
+.slice(0,10);
+
+}catch(e){
+console.warn("H2H unavailable:",e.message);
+return [];
+}
+}
+
+function fact(n){
+let v=1;
+for(let i=2;i<=n;i++)v*=i;
+return v;
+}
+
+function poisson(l,k){
+return Math.exp(-l)*Math.pow(l,k)/fact(k);
+}
+
+function probabilities(h,a){
+let home=0,draw=0,away=0;
+
+for(let x=0;x<=8;x++){
+for(let y=0;y<=8;y++){
+const p=poisson(h,x)*poisson(a,y);
+
+if(x>y)home+=p;
+else if(x===y)draw+=p;
+else away+=p;
+}
+}
+
+const sum=home+draw+away;
+
+return {
+home:home/sum,
+draw:draw/sum,
+away:away/sum
 };
 }
 
@@ -260,25 +374,38 @@ selected=matches[i];
 tab("analysis");
 
 const box=document.getElementById("analysisResult");
-box.innerHTML="جار تحليل آخر 10 مباريات لكل فريق...";
+
+box.innerHTML=
+'<p class="yellow">جار تحليل آخر 10 مباريات لكل فريق...</p>';
 
 try{
 const h=selected.teams.home;
 const a=selected.teams.away;
+const matchDate=selected.fixture.date.slice(0,10);
 
 const [H,A,H2H,PRED]=await Promise.all([
-teamForm(h.id),
-teamForm(a.id),
-api("/fixtures/headtohead?h2h="+h.id+"-"+a.id+"&last=10"),
-api("/predictions?fixture="+selected.fixture.id).catch(()=>({response:[]}))
+teamForm(h.id,matchDate),
+teamForm(a.id,matchDate),
+getH2H(h.id,a.id,matchDate),
+api("/predictions?fixture="+selected.fixture.id)
+.catch(()=>({response:[]}))
 ]);
 
+if(H.games===0 && A.games===0){
+throw Error("لم يتم العثور على مباريات سابقة للفريقين ضمن الفترة المحددة. تحقق من تغطية المسابقة في حسابك.");
+}
+
 // تقدير قوة الهجوم والدفاع
+const homeAttack=H.games?H.gf:1;
+const homeDefense=H.games?H.ga:1;
+const awayAttack=A.games?A.gf:1;
+const awayDefense=A.games?A.ga:1;
+
 const lambdaH=Math.max(.25,Math.min(3.5,
-(H.gf+A.ga)/2*1.12));
+(homeAttack+awayDefense)/2*1.12));
 
 const lambdaA=Math.max(.25,Math.min(3.5,
-(A.gf+H.ga)/2));
+(awayAttack+homeDefense)/2));
 
 let probs=probabilities(lambdaH,lambdaA);
 
@@ -300,7 +427,6 @@ probs.away/=total;
 
 const apiPrediction=PRED.response?.[0]?.predictions;
 const apiWinner=apiPrediction?.winner?.name||"غير متوفر";
-const h2h=H2H.response||[];
 
 const bars=[
 [h.name,probs.home],
@@ -317,7 +443,16 @@ const html=bars.map(x=>`
 <div class="bar">
 <i style="width:${Math.round(x[1]*100)}%"></i>
 </div>
-</div>`).join("");
+</div>
+`).join("");
+
+let best=bars.reduce((x,y)=>x[1]>y[1]?x:y);
+
+let confidence="ضعيفة";
+
+if(H.games>=8 && A.games>=8)confidence="أفضل من ناحية توفر البيانات";
+else if(H.games>=5 && A.games>=5)confidence="متوسطة";
+else confidence="محدودة بسبب نقص البيانات";
 
 box.innerHTML=`
 <h3>${h.name} VS ${a.name}</h3>
@@ -341,19 +476,39 @@ ${a.name}
 <h3>احتمالات ORKAS الإحصائية</h3>
 ${html}
 
+<div class="stat">
+<h3>الترشيح الإحصائي الأعلى</h3>
+<p class="green">${best[0]} — ${Math.round(best[1]*100)}%</p>
+</div>
+
 <div class="grid">
-<div class="stat">الأهداف المتوقعة ${h.name}<h3>${lambdaH.toFixed(2)}</h3></div>
-<div class="stat">الأهداف المتوقعة ${a.name}<h3>${lambdaA.toFixed(2)}</h3></div>
-<div class="stat">المواجهات المباشرة<h3>${h2h.length}</h3></div>
+<div class="stat">
+الأهداف المتوقعة ${h.name}
+<h3>${lambdaH.toFixed(2)}</h3>
+</div>
+
+<div class="stat">
+الأهداف المتوقعة ${a.name}
+<h3>${lambdaA.toFixed(2)}</h3>
+</div>
+
+<div class="stat">
+المواجهات المباشرة
+<h3>${H2H.length}</h3>
+</div>
 </div>
 
 <h3>توقع API-Football</h3>
 <p class="yellow">الفريق المرشح: ${apiWinner}</p>
 
+<h3>جودة البيانات</h3>
+<p class="yellow">${confidence}</p>
+
 <p class="notice">
-هذه تقديرات إحصائية مبسطة تعتمد على المباريات المتاحة.
-عدد المباريات الفعلي المستخدم: ${H.games} و ${A.games}.
-لا تعتبر النسب ضماناً للنتيجة أو الربح.
+المباريات المستخدمة: ${H.games} للفريق الأول و${A.games} للفريق الثاني.
+تم جلب النتائج من نطاق زمني واختيار آخر 10 محلياً.
+إذا لم تتوفر 10 مباريات، يستعمل المحرك العدد المتاح فقط.
+هذه تقديرات إحصائية وليست ضماناً للنتيجة أو الربح.
 </p>
 `;
 
@@ -361,13 +516,17 @@ document.getElementById("compareResult").innerHTML=`
 <h3>ORKAS vs API-Football</h3>
 <p>توقع ORKAS:</p>
 ${html}
-<p>توقع API-Football: <b class="yellow">${apiWinner}</b></p>
+<p>توقع API-Football:
+<b class="yellow">${apiWinner}</b></p>
 `;
 
 }catch(e){
-box.innerHTML='<p class="red">تعذر التحليل: '+e.message+'</p>';
+box.innerHTML=
+'<p class="red">تعذر التحليل: '+e.message+'</p>'+
+'<p class="notice">إذا استمر الخطأ، تحقق من صلاحية مفتاح API وحدود الخطة المجانية.</p>';
 }
 }
 </script>
+
 </body>
 </html>
